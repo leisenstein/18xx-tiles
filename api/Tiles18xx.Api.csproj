@@ -5,6 +5,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UserSecretsId>e1457aba-baa8-46c4-a448-e64e2cc957c5</UserSecretsId>
+    <!-- Small site: one shared GC heap instead of one per CPU core Railway exposes. Cuts idle memory roughly in half. -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
 
   <ItemGroup>
