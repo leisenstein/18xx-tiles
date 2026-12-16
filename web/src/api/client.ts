@@ -33,11 +33,16 @@ const CREDENTIALS: RequestCredentials = API_BASE ? 'include' : 'same-origin'
 // The full address for an API path: '/api/games' stays as is, or becomes 'https://api.example.com/api/games' when a base is set.
 export const apiUrl = (path: string) => API_BASE + path
 
-async function request<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
+// extraHeaders: added to the request, for example the person check's token (X-Turnstile-Token).
+async function request<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<T> {
   const response = await fetch(apiUrl(path), {
     method,
     credentials: CREDENTIALS,
-    headers: body === undefined ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' },
+    headers: {
+      Accept: 'application/json',
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...extraHeaders,
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (!response.ok) {
@@ -68,8 +73,8 @@ export function getJson<T>(path: string): Promise<T> {
 }
 
 // POST an optional JSON body. <T> defaults to void for responses without a body.
-export function postJson<T = void>(path: string, body?: unknown): Promise<T> {
-  return request<T>('POST', path, body)
+export function postJson<T = void>(path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
+  return request<T>('POST', path, body, headers)
 }
 
 // PUT a JSON body: replace something as a whole (for example a game's tile list).

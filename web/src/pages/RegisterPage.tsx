@@ -5,11 +5,12 @@ import { ApiError } from '@/api/client'
 import Logo from '@/components/Logo'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useHumanCheck } from '@/hooks/useHumanCheck'
 
 // The messages to show when registering fails. Identity explains rejected input in problem.errors (e.g. "Passwords must have at least one digit").
 function registerErrorTexts(err: unknown): string[] {
   if (err instanceof ApiError) {
-    if (err.status === 429) return ['Too many attempts. Wait a minute and try again.']
+    if (err.status === 429) return [err.problem?.detail ?? 'Too many attempts. Wait a minute and try again.']
     const messages = Object.values(err.problem?.errors ?? {}).flat()
     if (err.status === 400 && messages.length > 0) return messages
   }
@@ -24,6 +25,7 @@ export default function RegisterPage() {
   const [errors, setErrors] = useState<string[]>([])
   const [done, setDone] = useState(false)
   const [busy, setBusy] = useState(false)
+  const human = useHumanCheck()
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault()
@@ -35,10 +37,11 @@ export default function RegisterPage() {
     setBusy(true)
     setErrors([])
     try {
-      await register(email, password)
+      await register(email, password, human.token)
       setDone(true)
     } catch (err) {
       setErrors(registerErrorTexts(err))
+      human.reset() // the token was used up
     } finally {
       setBusy(false)
     }
@@ -92,6 +95,7 @@ export default function RegisterPage() {
           </label>
           <Input id="confirm" type="password" autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} />
         </div>
+        {human.widget}
         {errors.length > 0 && (
           <ul className="list-disc space-y-1 pl-5 text-sm text-destructive">
             {errors.map((message) => (
@@ -99,7 +103,7 @@ export default function RegisterPage() {
             ))}
           </ul>
         )}
-        <Button type="submit" disabled={busy} className="w-full">
+        <Button type="submit" disabled={busy || !human.ready} className="w-full">
           {busy ? 'Creating account…' : 'Create account'}
         </Button>
       </form>

@@ -4,6 +4,7 @@ import { forgotPassword } from '@/api/auth'
 import Logo from '@/components/Logo'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useHumanCheck } from '@/hooks/useHumanCheck'
 import { apiErrorMessages } from '@/lib/apiErrors'
 
 // Forgot password (/forgot-password, DESIGN.md section 9.1): asks for the email address, and the API emails a link to /reset-password. The answer is the
@@ -13,16 +14,18 @@ export default function ForgotPasswordPage() {
   const [sent, setSent] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const human = useHumanCheck()
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
     setError(null)
     try {
-      await forgotPassword(email.trim())
+      await forgotPassword(email.trim(), human.token)
       setSent(true)
     } catch (err) {
       setError(apiErrorMessages(err).join(' '))
+      human.reset() // the token was used up
     } finally {
       setBusy(false)
     }
@@ -48,8 +51,9 @@ export default function ForgotPasswordPage() {
             </label>
             <Input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
           </div>
+          {human.widget}
           {error && <p className="text-sm text-destructive">{error}</p>}
-          <Button type="submit" disabled={busy} className="w-full">
+          <Button type="submit" disabled={busy || !human.ready} className="w-full">
             {busy ? 'Sending…' : 'Send reset link'}
           </Button>
         </form>

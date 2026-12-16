@@ -145,6 +145,15 @@ else
     builder.Services.AddSingleton<IEmailSender<IdentityUser>, LogEmailSender>();
 }
 
+// A4g. Guards on the forms that send email (register, resend confirmation, forgot password), applied to /api/auth in B2 (Security/AuthEmailGuard):
+//      the Turnstile person check (Turnstile:SiteKey and Turnstile:SecretKey; off until both are set), then the email limits (Email:DailyLimit a day
+//      for the whole site, default 80; 1 a minute and 5 an hour per address). docs/SECURITY.md section 5.
+var turnstileSettings = TurnstileSettings.From(builder.Configuration);
+builder.Services.AddSingleton(turnstileSettings);
+builder.Services.AddHttpClient<TurnstileVerifier>(client => client.Timeout = TimeSpan.FromSeconds(10));
+builder.Services.AddSingleton<EmailQuota>();
+builder.Services.AddScoped<AuthEmailGuard>();
+
 // ---- A5. Rate limiting ----
 // Caps how often one visitor (one IP address) can call the sign-in and registration endpoints: 10 requests per minute, then "429 Too Many Requests"
 // until the minute is up. Slows down password guessing and bulk fake signups. Identity's own lockout also locks an account for 5 minutes after 5 wrong
@@ -221,6 +230,12 @@ using (var scope = app.Services.CreateScope())
 // Create the Admin role and the first admin account (from user-secrets or environment variables) if missing.
 await AdminSeeder.SeedAsync(app.Services, app.Configuration, app.Logger);
 
+app.Logger.LogInformation(turnstileSettings.Enabled
+    ? "Person check (Turnstile) on for register, resend confirmation, and forgot password."
+    : "Person check (Turnstile) off: Turnstile:SiteKey and Turnstile:SecretKey are not both set.");
+app.Logger.LogInformation("Email limit: {Limit} a day for the whole site (Email:DailyLimit), 1 a minute and 5 an hour per address.",
+    app.Services.GetRequiredService<EmailQuota>().DailyLimit);
+
 // ---- B2. Pipeline: each request passes through these steps in order ----
 
 // First: refuse requests that did not come through Cloudflare and use the visitor's real address (A7), then add security headers to every answer
@@ -265,7 +280,10 @@ app.MapControllers();
 
 // Built-in Identity endpoints under /api/auth: register, login, confirmEmail, resendConfirmationEmail, forgotPassword, resetPassword, and manage/info.
 // Login with ?useCookies=true sets the sign-in cookie (step 3 in A4). All of them use the "auth" rate limit from A5.
-app.MapGroup("/api/auth").MapIdentityApi<IdentityUser>().RequireRateLimiting("auth");
+// AuthEmailGuard (A4g) runs before the ones that send email: the person check, then the email limits.
+var authGroup = app.MapGroup("/api/auth");
+authGroup.AddEndpointFilter<AuthEmailGuard>();
+authGroup.MapIdentityApi<IdentityUser>().RequireRateLimiting("auth");
 
 // If an /api address does not exist, return "404 Not Found".
 app.MapFallback("/api/{**rest}", () => Results.NotFound());

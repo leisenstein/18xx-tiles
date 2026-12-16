@@ -17,14 +17,21 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
 // Throws ApiError 401 with problem.detail 'Failed' (wrong email or password), 'NotAllowed' (email not confirmed), or 'LockedOut'.
 export const signIn = (email: string, password: string) => postJson('/api/auth/login?useCookies=true', { email, password })
 
+// The three calls below send email, so the API guards them (Security/AuthEmailGuard.cs): humanToken is the person check's token when the check is on
+// (useHumanCheck), and the API refuses with 400 (problem.errors.humanCheck) when it does not pass, or with 429 (problem.detail says how long to wait)
+// when too many emails were asked for.
+const humanHeader = (humanToken: string | null | undefined): Record<string, string> => (humanToken ? { 'X-Turnstile-Token': humanToken } : {})
+
 // Create an account. Identity then emails a confirmation link. Throws ApiError 400 with problem.errors when the input is not accepted.
-export const register = (email: string, password: string) => postJson('/api/auth/register', { email, password })
+export const register = (email: string, password: string, humanToken?: string | null) =>
+  postJson('/api/auth/register', { email, password }, humanHeader(humanToken))
 
-// Send the confirmation email again. Always succeeds, so it does not reveal whether an account exists.
-export const resendConfirmation = (email: string) => postJson('/api/auth/resendConfirmationEmail', { email })
+// Send the confirmation email again. Succeeds whether or not the account exists, so it does not reveal who has one.
+export const resendConfirmation = (email: string, humanToken?: string | null) =>
+  postJson('/api/auth/resendConfirmationEmail', { email }, humanHeader(humanToken))
 
-// Ask for a password-reset email (it links to /reset-password). Always succeeds, so it does not reveal whether an account exists.
-export const forgotPassword = (email: string) => postJson('/api/auth/forgotPassword', { email })
+// Ask for a password-reset email (it links to /reset-password). Succeeds whether or not the account exists, so it does not reveal who has one.
+export const forgotPassword = (email: string, humanToken?: string | null) => postJson('/api/auth/forgotPassword', { email }, humanHeader(humanToken))
 
 // Set a new password with the code from the reset email. Throws ApiError 400 for an invalid or used code, or a password that breaks the rules.
 export const resetPassword = (email: string, resetCode: string, newPassword: string) => postJson('/api/auth/resetPassword', { email, resetCode, newPassword })

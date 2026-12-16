@@ -6,6 +6,8 @@ import Logo from '@/components/Logo'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useAuth } from '@/hooks/useAuth'
+import { useHumanCheck } from '@/hooks/useHumanCheck'
+import { apiErrorMessages } from '@/lib/apiErrors'
 
 // Only follow returnTo when it is a path on this site ("/tiles"), never another site ("//evil.example" or "https://...").
 function safeReturnTo(value: string | null): string {
@@ -35,6 +37,9 @@ export default function LoginPage() {
   const [notConfirmed, setNotConfirmed] = useState(false)
   const [resent, setResent] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [resendError, setResendError] = useState<string | null>(null)
+  const [resending, setResending] = useState(false)
+  const human = useHumanCheck() // only shown with "Resend confirmation email", which sends an email
 
   const onSubmit = async (event: FormEvent) => {
     event.preventDefault() // stop the browser's own form submit, which would reload the page
@@ -53,8 +58,17 @@ export default function LoginPage() {
   }
 
   const onResend = async () => {
-    await resendConfirmation(email)
-    setResent(true)
+    setResending(true)
+    setResendError(null)
+    try {
+      await resendConfirmation(email, human.token)
+      setResent(true)
+    } catch (err) {
+      setResendError(apiErrorMessages(err).join(' '))
+      human.reset() // the token was used up
+    } finally {
+      setResending(false)
+    }
   }
 
   return (
@@ -87,9 +101,13 @@ export default function LoginPage() {
           (resent ? (
             <p className="text-sm text-muted-foreground">If the account exists, a new confirmation email is on its way.</p>
           ) : (
-            <Button type="button" variant="outline" size="sm" onClick={onResend}>
-              Resend confirmation email
-            </Button>
+            <div className="space-y-2">
+              {human.widget}
+              {resendError && <p className="text-sm text-destructive">{resendError}</p>}
+              <Button type="button" variant="outline" size="sm" onClick={onResend} disabled={resending || !human.ready}>
+                {resending ? 'Sending…' : 'Resend confirmation email'}
+              </Button>
+            </div>
           ))}
         <Button type="submit" disabled={busy} className="w-full">
           {busy ? 'Signing in…' : 'Sign in'}

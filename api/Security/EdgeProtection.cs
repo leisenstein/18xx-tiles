@@ -37,9 +37,10 @@ public static class EdgeProtection
 
     // The full policy, only reported (in the browser console) for now. Enforce it once the site runs a while with no reports, by moving it to
     // Content-Security-Policy. 'unsafe-inline' styles: React's style={...} attributes. blob: and data: images: the tile sticker previews and downloads.
+    // challenges.cloudflare.com: the Turnstile person check's script and frame (Turnstile.cs).
     public const string CspReportOnly =
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; " +
-        "connect-src 'self'; worker-src 'self' blob:; " + CspEnforced;
+        "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+        "font-src 'self' data:; connect-src 'self'; frame-src https://challenges.cloudflare.com; worker-src 'self' blob:; " + CspEnforced;
 
     // Adds the origin lock and the visitor-address step. Call first in the pipeline, so refused requests do no other work.
     public static IApplicationBuilder UseOriginLock(this IApplicationBuilder app, EdgeSettings settings, ILogger logger)

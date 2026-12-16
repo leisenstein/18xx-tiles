@@ -113,14 +113,26 @@ Sent on every answer by `UseSecurityHeaders` (`Security/EdgeProtection.cs`):
 
 ## 5. Signup, sign-in, and email abuse (Code + Dashboard)
 
-- [ ] **Cloudflare Turnstile** (the free "I am human" check) on Register and Forgot password, and on Sign in after a failure, as CoolBox has on its
-      sign-in form. Settings `Turnstile:SiteKey` / `Turnstile:SecretKey`; off until both are set; let the request through (and log it) if Cloudflare
-      cannot be reached. Add both the bare and `www` hostnames to the widget.
-- [ ] **Daily cap on outgoing email** (CoolBox: 50 sign-in links a day site-wide, 1 a minute and 5 an hour per address). Registration, resend
-      confirmation, and forgot password each send email through Resend; a bot can burn the free allowance (100 a day) and get the domain flagged.
-      Cap per address and site-wide, and log an error when the site-wide cap is reached.
-- [ ] **Do not reveal whether an email has an account.** Check that register and forgot-password give the same answer either way (Identity's
-      forgot-password already does).
+- [x] **Cloudflare Turnstile** (the free "are you a person?" check), built in, off until both keys are set. It guards the three forms that send
+      email: Register, Forgot password, and "Resend confirmation email" on Sign in (`Security/AuthEmailGuard.cs`, `Security/Turnstile.cs`, the
+      website's `useHumanCheck`). Sign in itself is not checked: it sends no email and already has a rate limit and account lockout. If Cloudflare
+      cannot be reached, the request is let through and logged. Each failure is logged; 20 in an hour logs an error ("a bot is probably at the
+      sign-up or password forms"). To turn it on:
+  1. Cloudflare dashboard → **Turnstile** → **Add widget**. Name it "18xx Tiles", add the hostnames (the bare domain and `www`), mode **Managed**.
+  2. Copy the **site key** and **secret key** into Railway Variables as `Turnstile__SiteKey` and `Turnstile__SecretKey`. Railway restarts the
+     server; its log says "Person check (Turnstile) on".
+  3. Open Register: the check appears above the button, and the button stays disabled until it passes.
+
+  To try it on your PC, use Cloudflare's test keys (always pass: site key `1x00000000000000000000AA`, secret
+  `1x0000000000000000000000000000000AA`) in user-secrets. If the check shows "Unable to connect to website" or an error code, the hostname is
+  missing from the widget's list. To turn it off, delete either variable.
+- [x] **Cap on outgoing email** (`Security/EmailQuota.cs`), always on: per address 1 a minute and 5 an hour; the whole site
+      `Email:DailyLimit` a day (default 80, leaving room in Resend's free 100 for admin password resets from the Users page). Counted per request,
+      whether or not the account exists, so it never reveals who has one. The admin's address is never refused for the site-wide cap. Refusals
+      are 429 with a message saying how long to wait; reaching the site-wide cap logs an error. Counts are kept in memory, so a restart clears them.
+- [ ] **Do not reveal whether an email has an account.** Forgot password and resend confirmation already give the same answer either way.
+      Register does not: Identity answers "already taken" for an existing address. Turnstile and the email cap make checking many addresses slow;
+      fully closing it means answering "check your email" either way and emailing the owner instead.
 - [ ] **Resend domain:** SPF, DKIM, and a DMARC record (`v=DMARC1; p=quarantine; rua=mailto:...`) for the sending domain.
 - [ ] Optional: block disposable email domains on registration.
 
@@ -184,4 +196,4 @@ Sent on every answer by `UseSecurityHeaders` (`Security/EdgeProtection.cs`):
 3. ~~`robots.txt`, a global API rate limit, and security headers (sections 3 and 4).~~ Done in code; deploys when merged.
 4. Railway healthcheck, uptime monitor, usage alert, off-site backup (sections 8 and 9).
 5. Dependabot, secret scanning, 2FA on all service accounts (sections 6 and 10).
-6. Turnstile and the email cap (section 5), then admin 2FA.
+6. ~~Turnstile and the email cap (section 5)~~ Done in code; Turnstile needs its keys (section 5). Then admin 2FA.
