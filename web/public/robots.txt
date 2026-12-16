@@ -1,0 +1,24 @@
+# Served as /robots.txt (docs/SECURITY.md section 3). Only polite crawlers follow this; Cloudflare blocks the rest.
+# Public pages (games, tiles, about) may be indexed. Private pages, sign-in forms, and the API may not.
+User-agent: *
+Disallow: /api/
+Disallow: /admin
+Disallow: /account
+Disallow: /login
+Disallow: /register
+Disallow: /forgot-password
+Disallow: /reset-password
+Disallow: /submit
+Disallow: /dev/
+
+# AI training crawlers: nothing.
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: anthropic-ai
+User-agent: CCBot
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: Bytespider
+User-agent: meta-externalagent
+User-agent: PerplexityBot
+Disallow: /

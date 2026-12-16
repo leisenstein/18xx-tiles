@@ -1,0 +1,29 @@
+# Opens pull requests each week when a package or base image has a newer version (docs/SECURITY.md section 10). Minor and patch updates come
+# grouped, one pull request per ecosystem. Security fixes also need "Dependabot security updates" turned on in the repository's settings
+# (Settings -> Advanced Security). Nothing runs the build on GitHub, so before merging one, fetch its branch and build it locally (runbook).
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/web"
+    schedule:
+      interval: "weekly"
+    groups:
+      web-minor-and-patch:
+        update-types: ["minor", "patch"]
+    ignore:
+      # The Docker image builds the website on Node 24 (Dockerfile), so the Node types stay on 24. Raise this together with the Node version.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "nuget"
+    directory: "/api"
+    schedule:
+      interval: "weekly"
+    groups:
+      api-minor-and-patch:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
