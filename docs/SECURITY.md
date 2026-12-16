@@ -138,8 +138,8 @@ Sent on every answer by `UseSecurityHeaders` (`Security/EdgeProtection.cs`):
 
 ## 6. Admin accounts (Code + Habit)
 
-- [ ] **Two-factor sign-in for admins.** Identity already supports authenticator apps (`/api/auth/manage/2fa`, `TwoFactorEnabled` column); add a
-      page to set it up and require it for the Admin role.
+- Two-factor sign-in on the site: decided against (2026-12-16). Admin accounts rely on a long unique password, the sign-in rate limit, and
+  account lockout.
 - [ ] **Long unique admin password** in a password manager; remove `Admin__Password` from Railway variables after the first start (the seeder only
       needs it to create the account).
 - [ ] **Log admin actions** (role changes, account disables, game edits, restores) with who did them. `History` covers tile and game changes;
@@ -196,4 +196,4 @@ Sent on every answer by `UseSecurityHeaders` (`Security/EdgeProtection.cs`):
 3. ~~`robots.txt`, a global API rate limit, and security headers (sections 3 and 4).~~ Done in code; deploys when merged.
 4. Railway healthcheck, uptime monitor, usage alert, off-site backup (sections 8 and 9).
 5. Dependabot, secret scanning, 2FA on all service accounts (sections 6 and 10).
-6. ~~Turnstile and the email cap (section 5)~~ Done in code; Turnstile needs its keys (section 5). Then admin 2FA.
+6. ~~Turnstile and the email cap (section 5)~~ Done in code; Turnstile needs its keys (section 5).
