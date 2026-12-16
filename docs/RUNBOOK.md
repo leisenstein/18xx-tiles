@@ -442,7 +442,7 @@ dotnet ef migrations add DescribeTheChange --context AuthDbContext --output-dir 
 - **Change your own password:** click your email (or initial) in the header to open **My account**, then **Change password**. It needs your current password; you stay signed in, and your other devices are signed out within a minute. Forgot it? Use **Forgot password** on the sign-in page.
 - **Manage accounts:** the **Users** page (admins only). See the next section.
 
-- **Rate limits:** sign-in, registration, and other `/api/auth` calls allow 10 per minute per IP address; tile submissions allow 30 per hour per user. Over the limit returns 429; wait and try again.
+- **Rate limits:** sign-in, registration, and other `/api/auth` calls allow 10 per minute per IP address; tile submissions allow 30 per hour per user; every `/api` call together allows 300 per minute per IP address (`RateLimit:ApiPerMinute`; `/api/health` is not counted). Over a limit returns 429; wait and try again. The first refusal for an address each minute is logged as "Rate limit reached", with the address, so a scraper can be blocked in Cloudflare.
 
 ### The Users page
 
@@ -533,6 +533,9 @@ The volume name is the folder name plus `_tiles-data`; check it with `docker vol
 | Website on another address (CORS) | `Cors:AllowedOrigins` | `Cors__AllowedOrigins` (from `CORS_ALLOWED_ORIGINS`) | empty: no cross-site calls |
 | Docker port on your PC | | `APP_PORT` in `.env` | 8080 |
 | Behind a host's proxy | | `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` | off (needed on Railway and similar; see the going-live guide) |
+| General API rate limit | `RateLimit:ApiPerMinute` | `RateLimit__ApiPerMinute` | 300 per minute per address; 0 = off |
+| Origin lock (Cloudflare only) | `Security:OriginSecret`, `Security:OriginHeader` | `Security__OriginSecret`, `Security__OriginHeader` | off; header `X-Tiles-Origin`. See `docs/SECURITY.md` section 2 |
+| Visitor address header | `Security:ClientIpHeader` | `Security__ClientIpHeader` | off; `CF-Connecting-IP` behind Cloudflare, only together with the origin lock |
 | Sign-in cookie HTTPS-only | `Auth:SecureCookie` | `Auth__SecureCookie` (from `SECURE_COOKIE` in `.env`) | true in the app; **false in docker-compose.yml**, so devices on your network can sign in over HTTP. Keep true on a public site |
 | Environment | `Development` (launch profile) | `Production` | |
 
@@ -555,7 +558,8 @@ Keep `data/keys` private and backed up with the database. Losing it signs everyo
 | API stops at startup: "Email:From must be set" | The Resend key is set but the sender is not | Set `Email:From` (or `EMAIL_FROM`) |
 | Emails not arriving | Wrong key, or the sender's domain is not verified in Resend | Look for "Email to ... failed" in the API log; check the domain in Resend; check the spam folder |
 | Reset link opens the wrong site | `App:PublicUrl` (or `PUBLIC_URL`) is out of date | Set it to the site's current address and restart |
-| 429 Too Many Requests | Rate limit | Wait a minute (sign-in) or an hour (submissions) |
+| 429 Too Many Requests | Rate limit | Wait a minute (sign-in, general API) or an hour (submissions). Everyone gets 429 at once behind Cloudflare: `Security:ClientIpHeader` is not set, so all visitors share Cloudflare's addresses |
+| Everyone sees a bare "Forbidden" | The origin lock is on and Cloudflare's Transform Rule does not send the same secret (or the site is reached around Cloudflare) | Make the rule and `Security__OriginSecret` match; to let everything in again, remove `Security__OriginSecret` |
 | Import notes on **Imports** after an update | Upstream changed something edited here | See "The import report" above |
 | Browser shows "Blocked request. This host is not allowed" (development) | The dev server was opened with a host name it does not know (for example a tunnel) | Add it to `VITE_ALLOWED_HOSTS` in `web/.env` and restart `npm run dev` |
 | Vite log: proxy error "self-signed certificate" | `VITE_API_PROXY_SECURE=true` against the development API | Set it back to `false` (or remove it) |

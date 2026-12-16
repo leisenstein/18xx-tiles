@@ -9,6 +9,7 @@ using Tiles18xx.Api.Data.Backups;
 using Tiles18xx.Api.Data.Migrations;
 using Tiles18xx.Api.Data.Repositories;
 using Tiles18xx.Api.Data.Seeding;
+using Tiles18xx.Api.Security;
 
 // Program.cs runs once when the API starts. It has two halves:
 //   Part A: register "services" (the building blocks the app can use) on builder.Services.
@@ -24,6 +25,9 @@ if (int.TryParse(Environment.GetEnvironmentVariable("PORT"), out var hostPort) &
 {
     builder.WebHost.UseUrls($"http://+:{hostPort}");
 }
+
+// Do not announce the web server's name and version ("Server: Kestrel") to scanners.
+builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
 
 // =====================================================================================================================
 // Part A: services
@@ -144,17 +148,33 @@ else
 // ---- A5. Rate limiting ----
 // Caps how often one visitor (one IP address) can call the sign-in and registration endpoints: 10 requests per minute, then "429 Too Many Requests"
 // until the minute is up. Slows down password guessing and bulk fake signups. Identity's own lockout also locks an account for 5 minutes after 5 wrong
-// passwords. Note: behind a reverse proxy (Phase 5), every request appears to come from the proxy's IP, so forwarded headers must be set up then.
+// passwords. The visitor's address: behind Railway's proxy, ASPNETCORE_FORWARDEDHEADERS_ENABLED; behind Cloudflare, Security:ClientIpHeader (A7).
+//
+// Every /api call (except /api/health) also counts toward a general limit, RateLimit:ApiPerMinute per address (default 300, 0 = off), so a scraper
+// cannot page through the whole site as fast as it likes. Normal use stays far below it. The first refusal for an address each minute is logged.
+var apiPerMinute = builder.Configuration.GetValue("RateLimit:ApiPerMinute", 300);
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = (context, _) =>
+    {
+        EdgeProtection.LogRateLimited(context.HttpContext, EdgeProtection.ClientKey(context.HttpContext));
+        return ValueTask.CompletedTask;
+    };
+
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+        apiPerMinute > 0 && context.Request.Path.StartsWithSegments("/api") && !context.Request.Path.StartsWithSegments("/api/health")
+            ? RateLimitPartition.GetFixedWindowLimiter(EdgeProtection.ClientKey(context),
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = apiPerMinute, Window = TimeSpan.FromMinutes(1) })
+            : RateLimitPartition.GetNoLimiter("unlimited"));
+
     options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(
-        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        EdgeProtection.ClientKey(context),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
 
     // Change requests (Phase 4): 30 per hour per signed-in user (DESIGN.md section 8), so one account cannot flood the review queue.
     options.AddPolicy("submissions", context => RateLimitPartition.GetFixedWindowLimiter(
-        context.User.Identity?.Name ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        context.User.Identity?.Name ?? EdgeProtection.ClientKey(context),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromHours(1) }));
 });
 
@@ -172,6 +192,12 @@ if (corsOrigins.Length > 0)
     builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
         policy.WithOrigins(corsOrigins).AllowCredentials().AllowAnyHeader().AllowAnyMethod()));
 }
+
+// ---- A7. Cloudflare in front: origin lock and the visitor's real address (docs/SECURITY.md section 2) ----
+// Security:OriginSecret: a long random value that a Cloudflare Transform Rule adds to every request in the Security:OriginHeader header (default
+// X-Tiles-Origin). Requests without it are refused with 403, except /api/health. Empty (the default): off.
+// Security:ClientIpHeader: CF-Connecting-IP behind Cloudflare, so rate limits see each visitor, not Cloudflare's servers. Empty (the default): off.
+var edgeSettings = EdgeSettings.From(builder.Configuration);
 
 // =====================================================================================================================
 // Part B: build the app, prepare the database, and set up the request pipeline
@@ -196,6 +222,11 @@ using (var scope = app.Services.CreateScope())
 await AdminSeeder.SeedAsync(app.Services, app.Configuration, app.Logger);
 
 // ---- B2. Pipeline: each request passes through these steps in order ----
+
+// First: refuse requests that did not come through Cloudflare and use the visitor's real address (A7), then add security headers to every answer
+// (X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy, Content-Security-Policy; /api answers are never cached or indexed).
+app.UseOriginLock(edgeSettings, app.Logger);
+app.UseSecurityHeaders();
 
 // OpenAPI document, in development only.
 if (app.Environment.IsDevelopment())

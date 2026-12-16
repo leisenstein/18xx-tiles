@@ -3,7 +3,7 @@
 What should protect the public 18xx Tiles site, modeled on what CoolBox (coolbox3d.com) already runs. Each item says where the work is done:
 **Dashboard** (a setting, no code), **Code** (a change in this repository), or **Habit** (something you keep doing).
 
-Status as of 2026-12-16. The site runs on Railway (project `18xx-tiles`).
+Status as of 2026-12-16. Items marked [x] are done in code (on branch `ccr-8e625e56-irnke8` until merged). The site runs on Railway (project `18xx-tiles`).
 
 ## Already in place
 
@@ -23,6 +23,11 @@ Status as of 2026-12-16. The site runs on Railway (project `18xx-tiles`).
 | Container runs as a normal user, not root | `Dockerfile` |
 | Nightly database snapshots, kept only when data changed | `Data/Backups` |
 | Admin documents served only to admins | `AdminController` |
+| `robots.txt`: crawlers kept out of private pages and the API; AI training crawlers kept out entirely | `web/public/robots.txt` |
+| General API rate limit: 300 `/api` calls per minute per address, refusals logged | `Program.cs` A5 |
+| Origin lock and real visitor address, ready to turn on once Cloudflare is in front (off until set) | `Security/EdgeProtection.cs`, `Program.cs` A7 |
+| Security headers on every answer; `/api` answers never cached or indexed; no `Server` header | `Security/EdgeProtection.cs` |
+| Dependabot weekly updates (npm, NuGet, Docker) | `.github/dependabot.yml` |
 
 ## 1. Cloudflare in front of the site (Dashboard)
 
@@ -58,57 +63,52 @@ CoolBox's biggest protections come from Cloudflare, and they are all free. This 
 
 Once Cloudflare is in front, nothing should be able to reach Railway directly (the `*.up.railway.app` address would skip every rule above).
 
-- [ ] **Origin secret header** (as CoolBox's `ORIGIN_SECRET`): a Cloudflare Transform Rule (Rules → Transform Rules → Modify Request Header) adds
-      a header such as `X-Tiles-Origin: <long random value>` to every request. A small middleware in `Program.cs` refuses (403) any request without it,
-      except `/api/health`. Setting: `Security:OriginSecret`, empty = off. Change the rule first, then the variable, when rotating it.
+- [x] **Origin secret header** (as CoolBox's `ORIGIN_SECRET`), built in `Security/EdgeProtection.cs`, off until configured. To turn it on, once
+      the site works through Cloudflare:
+  1. Make a long random value (for example `openssl rand -hex 32`, or a password manager's generator) and keep it in your password manager.
+  2. Cloudflare → Rules → Transform Rules → **Modify Request Header** → create a rule "Add 18xx Tiles origin header": all incoming requests,
+     **Set static** header `X-Tiles-Origin` to the value. Deploy it.
+  3. Railway → the service's Variables: add `Security__OriginSecret` = the same value. Railway restarts the server; its log says "Origin lock on".
+  4. Check: the site still works at your domain, and the `*.up.railway.app` address answers "Forbidden" (except `/api/health`).
+
+  To change the value, change the Cloudflare rule first, then the variable; the site refuses everyone in between. If everyone ever sees a bare
+  "Forbidden", the two do not match: delete `Security__OriginSecret` to let everything in again.
 - [ ] **Remove the Railway-generated domain** (`*.up.railway.app`) from the service once the custom domain works, or rely on the origin secret.
-- [ ] **Real visitor IP:** behind Cloudflare and Railway, `RemoteIpAddress` is a proxy's address, so every visitor shares one rate-limit bucket
-      (the `auth` limit would lock out everyone at once). Read `CF-Connecting-IP` (which visitors cannot fake through Cloudflare, once the origin
-      secret is on) and use it as the client address. `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` alone trusts `X-Forwarded-For`, which a visitor can
-      fill with any value. Log the address with sign-in failures.
+- [x] **Real visitor IP**, built in, off until configured. Today `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` gives the address that connected to
+      Railway. Once Cloudflare is in front, that is a Cloudflare server, shared by many visitors, so they would share one rate-limit bucket (the
+      sign-in limit of 10 a minute could lock out everyone at once). In the same step as the origin lock, add the Railway variable
+      `Security__ClientIpHeader` = `CF-Connecting-IP`. Only Cloudflare sets that header, and with the origin lock on nobody can reach the server
+      without going through Cloudflare, so it cannot be faked. Without the origin lock the server logs a warning.
 
 ## 3. Robots and scrapers (Code)
 
-- [ ] **Add `web/public/robots.txt`** (served as `/robots.txt`). Allow the public pages, disallow private ones, the same pattern as CoolBox's
+- [x] **`web/public/robots.txt`** (served as `/robots.txt`). Allow the public pages, disallow private ones, the same pattern as CoolBox's
       `ROBOTS_DISALLOWED`:
-      ```
-      User-agent: *
-      Disallow: /api/
-      Disallow: /admin
-      Disallow: /account
-      Disallow: /login
-      Disallow: /register
-      Disallow: /forgot-password
-      Disallow: /reset-password
-      Disallow: /submit
-      Disallow: /dev/
-
-      User-agent: GPTBot
-      User-agent: ClaudeBot
-      User-agent: CCBot
-      User-agent: Bytespider
-      Disallow: /
-      ```
+      AI training crawlers (GPTBot, ClaudeBot, CCBot, Google-Extended, Bytespider and others) are disallowed everywhere.
       robots.txt only stops polite bots; Cloudflare (section 1) stops the rest.
-- [ ] **Rate limit the public read API** (`/api/tiles`, `/api/games`, `/api/history`): add a global per-IP limiter, for example 300 requests per
-      minute (CoolBox uses 300 per minute per address or account, and logs `rate.limited` as an error). The current limits cover only sign-in and
-      submissions, so a scraper can page through every tile as fast as it likes.
-- [ ] **Log when a limit is hit**, with the IP, so you can see an attack and block it in Cloudflare.
-- [ ] Optional: `X-Robots-Tag: noindex` on `/api/` responses.
+- [x] **Rate limit the whole API:** 300 `/api` calls per minute per address (`RateLimit:ApiPerMinute`, as CoolBox), on top of the sign-in and
+      submission limits. `/api/health` is not counted.
+- [x] **Log when a limit is hit**, with the address: "Rate limit reached: <address> on GET /api/...", at most once a minute per address. Block a
+      repeat offender in Cloudflare (Security → WAF → Tools → IP Access Rules).
+- [x] `X-Robots-Tag: noindex` on `/api/` responses.
 
 ## 4. Security headers (Code)
 
-None are sent today. Add one small middleware (or set them in a Cloudflare Transform Rule → Modify Response Header):
+Sent on every answer by `UseSecurityHeaders` (`Security/EdgeProtection.cs`):
 
-- [ ] `X-Content-Type-Options: nosniff`
-- [ ] `Referrer-Policy: strict-origin-when-cross-origin`
-- [ ] `X-Frame-Options: DENY` and CSP `frame-ancestors 'none'` (stops the site being framed for clickjacking)
-- [ ] `Permissions-Policy: camera=(), microphone=(), geolocation=()`
-- [ ] **Content-Security-Policy.** Start as CoolBox did: enforce only `frame-ancestors 'none'; base-uri 'self'; object-src 'none'`, and send the full
-      policy (`default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'`) as
-      `Content-Security-Policy-Report-Only` for a while. Enforce it once nothing in the browser console complains (the PDF/PNG sticker downloads use
-      `blob:` and the font is loaded with `fetch`, so check those pages).
-- [ ] `Cache-Control: no-store` on `/api/account/*`, `/api/admin/*`, and other signed-in answers.
+- [x] `X-Content-Type-Options: nosniff`
+- [x] `Referrer-Policy: strict-origin-when-cross-origin`
+- [x] `X-Frame-Options: DENY` and CSP `frame-ancestors 'none'` (stops the site being framed for clickjacking)
+- [x] `Permissions-Policy: camera=(), microphone=(), geolocation=()`
+- [x] **Content-Security-Policy**, as CoolBox did: enforced `frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'`; the
+      full policy (`default-src 'self'`, scripts only from the site, styles from the site plus inline, images also `data:` and `blob:`) is sent as
+      `Content-Security-Policy-Report-Only`. Checked in a browser on 2026-12-16 with no reports: the public pages, sign-in, account, every admin
+      page (the hosting guide included), and the sticker SVG, PNG, and PDF downloads.
+- [ ] **Enforce the full policy:** after a few weeks with nothing reported in the browser console, rename `Content-Security-Policy-Report-Only` to
+      join `Content-Security-Policy` (`CspReportOnly` in `EdgeProtection.cs`). Not suitable if the website is ever served from another address than
+      the API (`VITE_API_BASE_URL`): `connect-src` would then need that address.
+- [x] `Cache-Control: no-store` on every `/api` answer, so a signed-in answer is never cached by a browser or by Cloudflare.
+- [x] No `Server: Kestrel` header.
 - [ ] Check the result at https://securityheaders.com and https://observatory.mozilla.org.
 
 ## 5. Signup, sign-in, and email abuse (Code + Dashboard)
@@ -161,8 +161,9 @@ None are sent today. Add one small middleware (or set them in a Cloudflare Trans
 
 ## 10. Code and dependencies (GitHub)
 
-- [ ] **Dependabot:** add `.github/dependabot.yml` (weekly updates for `npm` in `/web`, `nuget` in `/api`, `docker` at `/`, and
-      `github-actions`), copying CoolBox's file, and turn on **Dependabot security updates** (Settings → Advanced Security).
+- [x] **Dependabot:** `.github/dependabot.yml`, weekly grouped updates for `npm` in `/web`, `nuget` in `/api`, and the Docker base images.
+- [ ] Turn on **Dependabot security updates** on GitHub (Settings → Advanced Security → Enable beside "Dependabot security updates").
+- [x] ASP.NET packages updated 10.0.12 → 10.0.16 on 2026-12-16 (10.0.12 of Identity.EntityFrameworkCore had a moderate advisory).
 - [ ] **Secret scanning and push protection:** on (Settings → Advanced Security), so a committed key is caught.
 - [ ] **Branch protection** on `main` if pushes there deploy: no force-push, no deletion.
 - [ ] Keep the repository private, or make sure no history contains secrets before making it public.
@@ -178,9 +179,9 @@ None are sent today. Add one small middleware (or set them in a Cloudflare Trans
 ## Suggested order
 
 1. Cloudflare in front (section 1), with Full (strict), Bot Fight Mode, AI-bot blocking, and the scanner-path WAF rule.
-2. Real visitor IP from `CF-Connecting-IP` and the origin secret (section 2). Do these together, right after step 1, or the sign-in rate limit is
+2. Turn on the origin lock and `CF-Connecting-IP` (section 2; the code is ready). Do both together, right after step 1, or the sign-in rate limit is
    shared by everyone.
-3. `robots.txt`, a global API rate limit, and security headers (sections 3 and 4).
+3. ~~`robots.txt`, a global API rate limit, and security headers (sections 3 and 4).~~ Done in code; deploys when merged.
 4. Railway healthcheck, uptime monitor, usage alert, off-site backup (sections 8 and 9).
 5. Dependabot, secret scanning, 2FA on all service accounts (sections 6 and 10).
 6. Turnstile and the email cap (section 5), then admin 2FA.
