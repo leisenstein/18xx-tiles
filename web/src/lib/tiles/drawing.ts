@@ -475,6 +475,7 @@ export function buildTileDrawing(code: string, color: string, size: number, numb
   // Nodes. "badges" are nodes that may show a revenue circle, with their size.
   const cr = 0.23 * a // city slot radius
   const badges: { node: TileNode; extent: number }[] = []
+  const cityDiscs: { node: TileNode; at: Point; r: number }[] = [] // revenue circles must not sit on another city
   for (const node of nodes) {
     const [x, y] = posOf(node)
     if (node.kind === 'city') {
@@ -542,6 +543,7 @@ export function buildTileDrawing(code: string, color: string, size: number, numb
         for (let deg = 0; deg < 360; deg += 45) occupied.push([x + ox + cr * Math.cos(rad(deg)), y + oy + cr * Math.sin(rad(deg))])
       }
       badges.push({ node, extent })
+      cityDiscs.push({ node, at: [x, y], r: extent })
     } else if (node.kind === 'town') {
       let extent: number
       if (node.through) {
@@ -619,40 +621,63 @@ export function buildTileDrawing(code: string, color: string, size: number, numb
   // Distance from a point to the nearest drawn thing.
   const clearance = (px: number, py: number) => (occupied.length === 0 ? 99 : Math.min(...occupied.map(([qx, qy]) => Math.hypot(px - qx, py - qy))))
 
-  // Revenue circles: try spots around each node; keep the one with the most clearance.
+  // The tile number goes in the lower-right corner. Reserve its spot before
+  // placing revenue circles and labels, so neither lands on top of it.
+  const numberSize = 0.17 * a
+  const numberAt: Point = [cx + 0.78 * R * Math.cos(rad(-60)) - 0.05 * a, cy + 0.78 * R * Math.sin(rad(-60)) + 0.03 * a]
+  const numberSpot = (at: Point): Point[] => [-1, 0, 1].map((dx) => [at[0] + dx * numberSize * (number ?? '').length * 0.3, at[1]])
+  if (number) occupied.push(...numberSpot(numberAt))
+  const revenueCircles: { at: Point; r: number }[] = []
+
+  // Revenue circles: try spots around each node; keep the one with the most clearance. A spot may not cover the tile number, another city, or
+  // another revenue circle. On a crowded tile (for example six cities around a seventh) where nothing fits, try again with a smaller circle that may
+  // tuck into its own city's rim on the side away from the center; as a last resort, ignore those rules.
   const br = 0.15 * a
+  const attempts = [
+    { scale: 1, strict: true },
+    { scale: 0.8, strict: true },
+    { scale: 0.65, strict: true },
+    { scale: 1, strict: false },
+  ]
   for (const { node, extent } of badges) {
     if (!node.revenue || node.revenue === '0') continue
+    const text = node.revenue
     const [x, y] = posOf(node)
-    let best: Point | null = null
-    let bestClearance = -1
-    for (let deg = 0; deg < 360; deg += 15) {
-      for (const distance of [extent + br * 1.15, extent + br * 1.6]) {
-        const px = x + distance * Math.cos(rad(deg))
-        const py = y + distance * Math.sin(rad(deg))
-        if (!inside(px, py, 0.08 + (1.3 * br) / a)) continue
-        const c = clearance(px, py)
-        if (c > bestClearance) {
-          bestClearance = c
-          best = [px, py]
+    for (const { scale, strict } of attempts) {
+      const rr = br * scale * (text.length <= 2 ? 1 : text.length <= 3 ? 1.25 : 1.6)
+      const tuck = scale < 1
+      let best: Point | null = null
+      let bestClearance = -1
+      for (let deg = 0; deg < 360; deg += 15) {
+        for (const distance of tuck ? [extent + rr * 1.1, extent + rr * 0.5] : [extent + br * 1.15, extent + br * 1.6]) {
+          const px = x + distance * Math.cos(rad(deg))
+          const py = y + distance * Math.sin(rad(deg))
+          if (!inside(px, py, (tuck ? 0.03 : 0.08) + (1.3 * br * scale) / a)) continue
+          if (strict) {
+            if (number && numberSpot(numberAt).some(([nx, ny]) => Math.hypot(px - nx, py - ny) < rr + numberSize * 0.5)) continue
+            if (cityDiscs.some((d) => d.node !== node && Math.hypot(px - d.at[0], py - d.at[1]) < d.r + rr * 0.9)) continue
+            if (revenueCircles.some((c) => Math.hypot(px - c.at[0], py - c.at[1]) < c.r + rr)) continue
+            if (distance < extent + rr && (px - x) * (x - cx) + (py - y) * (y - cy) <= 0) continue
+            // On a tile of many cities, the middle reads as belonging to none of them, unless the city is there.
+            if (cityDiscs.length >= 4 && Math.hypot(x - cx, y - cy) > 0.3 * a && Math.hypot(px - cx, py - cy) < 0.25 * a) continue
+          }
+          const c = clearance(px, py)
+          if (c > bestClearance) {
+            bestClearance = c
+            best = [px, py]
+          }
         }
       }
-    }
-    if (!best) continue
-    const text = node.revenue
-    const rr = br * (text.length <= 2 ? 1 : text.length <= 3 ? 1.25 : 1.6)
-    const fs = rr * (text.length <= 2 ? 1.05 : text.length <= 3 ? 0.85 : 0.6)
-    add({ kind: 'circle', center: best, r: rr, fill: INK })
-    add({
-      kind: 'text',
-      at: [best[0], best[1] - fs * 0.35],
-      text,
-      size: fs,
-      bold: true,
-      fill: 'white',
-    })
-    for (let deg = 0; deg < 360; deg += 45) {
-      occupied.push([best[0] + rr * Math.cos(rad(deg)), best[1] + rr * Math.sin(rad(deg))])
+      if (!best) continue
+      const fs = rr * (text.length <= 2 ? 1.05 : text.length <= 3 ? 0.85 : 0.6)
+      add({ kind: 'circle', center: best, r: rr, fill: INK })
+      add({ kind: 'text', at: [best[0], best[1] - fs * 0.35], text, size: fs, bold: true, fill: 'white' })
+      occupied.push(best)
+      for (let deg = 0; deg < 360; deg += 45) {
+        occupied.push([best[0] + rr * Math.cos(rad(deg)), best[1] + rr * Math.sin(rad(deg))])
+      }
+      revenueCircles.push({ at: best, r: rr })
+      break
     }
   }
 
@@ -692,16 +717,6 @@ export function buildTileDrawing(code: string, color: string, size: number, numb
     })
     for (const dx of [-1, 0, 1]) occupied.push([best[0] + dx * fs * text.length * 0.3, best[1]])
   }
-  // The tile number goes in the lower-right corner. Reserve its spot before
-  // placing labels, so a label never lands on top of it.
-  const numberSize = 0.17 * a
-  const numberAt: Point = [cx + 0.78 * R * Math.cos(rad(-60)) - 0.05 * a, cy + 0.78 * R * Math.sin(rad(-60)) + 0.03 * a]
-  if (number) {
-    for (const dx of [-1, 0, 1]) {
-      occupied.push([numberAt[0] + dx * numberSize * number.length * 0.3, numberAt[1]])
-    }
-  }
-
   for (const label of labels) {
     placeText(label, label.length <= 2 ? 0.36 * a : label.length <= 3 ? 0.26 * a : 0.18 * a, true)
   }
